@@ -86,6 +86,7 @@ class StreamState:
         self.is_thinking = False
         self.is_responding = False
         self.is_processing = False
+        self.active_subagent_count = 0
         # Sub-agent tracking
         self.subagents: list[SubAgentState] = []
         self._subagent_map: dict[str, SubAgentState] = {}  # name -> state
@@ -234,6 +235,8 @@ class StreamState:
             desc = event.get("description", "")
             sa = self._get_or_create_subagent(name, desc)
             sa.is_active = True
+            self.active_subagent_count = max(0, self.active_subagent_count + 1)
+            self.active_subagent_count += 1
 
         elif event_type == "subagent_tool_call":
             sa_name = self._resolve_subagent_name(event.get("subagent", "sub-agent"))
@@ -257,11 +260,14 @@ class StreamState:
             name = self._resolve_subagent_name(event.get("name", "sub-agent"))
             if name in self._subagent_map:
                 self._subagent_map[name].is_active = False
+                self.active_subagent_count = max(0, self.active_subagent_count - 1)
+                self.active_subagent_count = max(0, self.active_subagent_count - 1)
             elif name == "sub-agent":
                 # Couldn't resolve -- deactivate the oldest active sub-agent
                 for sa in self.subagents:
                     if sa.is_active:
                         sa.is_active = False
+                        self.active_subagent_count = max(0, self.active_subagent_count - 1)
                         break
 
         elif event_type == "interrupt":

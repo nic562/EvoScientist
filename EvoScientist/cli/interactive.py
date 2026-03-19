@@ -31,6 +31,7 @@ from ..sessions import (
     _format_relative_time,
 )
 from ..stream.display import console
+from ..stream.state import StreamState
 from .tui_runtime import run_streaming, resolve_ui_backend
 from .tui_interactive import run_textual_interactive
 from ._constants import WELCOME_SLOGANS, LOGO_LINES, LOGO_GRADIENT, build_metadata
@@ -188,6 +189,7 @@ def cmd_interactive(
     thread_id: str | None = None,
     ui_backend: str = "cli",
     config=None,
+    stream_state: StreamState | None = None,
 ) -> None:
     """Interactive conversation mode with streaming output.
 
@@ -251,7 +253,7 @@ def cmd_interactive(
     def _print_separator():
         """Print a horizontal separator line spanning the terminal width."""
         width = console.size.width
-        console.print(Text("\u2500" * width, style="dim"))
+        console.print(Text("─" * width, style="dim"))
 
     # Mutable state for async loop
     state: dict[str, Any] = {
@@ -262,6 +264,9 @@ def cmd_interactive(
         "resumed": False,
         "ui_backend": resolved_ui_backend,
     }
+    # Instantiate StreamState
+    stream_state = StreamState()
+    state["stream_state"] = stream_state
 
     async def _resolve_thread_id(tid: str) -> str | None:
         """Resolve a (possibly partial) thread ID. Returns full ID or None."""
@@ -343,7 +348,7 @@ def cmd_interactive(
             if msg_type == "human":
                 console.print(
                     Text.assemble(
-                        ("\u276f ", "bold blue"),
+                        ("❯ ", "bold blue"),
                         (_truncate(content), ""),
                     )
                 )
@@ -355,7 +360,7 @@ def cmd_interactive(
                     names = [tc.get("name", "?") for tc in tool_calls]
                     console.print(
                         Text(
-                            f"  \u25b6 {', '.join(names)}",
+                            f"  ▶ {', '.join(names)}",
                             style="dim italic",
                         )
                     )
@@ -487,6 +492,9 @@ def cmd_interactive(
                 config=config,
             )
 
+            # Create StreamState instance for TUI
+            stream_state = StreamState()
+
             # Print banner
             if state["resumed"]:
                 print_banner(
@@ -535,7 +543,7 @@ def cmd_interactive(
 
                 # Reprint as if user typed it after ❯
                 prompt_line = Text()
-                prompt_line.append("\u276f ", style="bold blue")
+                prompt_line.append("❯ ", style="bold blue")
                 prompt_line.append(msg.content)
                 console.print(prompt_line)
                 rx = Text()
@@ -632,7 +640,7 @@ def cmd_interactive(
                 _print_separator()
 
                 # Redraw the ❯ prompt on a new line after separator
-                sys.stdout.write("\033[34;1m\u276f\033[0m ")
+                sys.stdout.write("\033[34;1m❯\033[0m ")
                 sys.stdout.flush()
 
             async def _check_channel_queue() -> None:
@@ -674,7 +682,7 @@ def cmd_interactive(
                 while state["running"]:
                     try:
                         user_input = await session.prompt_async(
-                            HTML("<ansiblue><b>\u276f</b></ansiblue> ")
+                            HTML("<ansiblue><b>❯</b></ansiblue> ")
                         )
                         user_input = user_input.strip()
 
@@ -688,6 +696,18 @@ def cmd_interactive(
 
                         # Special commands
                         if user_input.lower() in ("/exit", "/quit", "/q"):
+                            if state["stream_state"].active_subagent_count > 0:
+                                console.print(
+                                    f"[yellow]Warning: {state['stream_state'].active_subagent_count} sub-agents are still running. Their state will not be preserved.[/yellow]"
+                                )
+                                console.print(
+                                    "[yellow]Exiting now will stop them and may require them to restart on next launch.[/yellow]"
+                                )
+                                confirmation = await session.prompt_async(
+                                    HTML("<ansired><b>Quit anyway? (y/N)</b></ansired> ")
+                                )
+                                if confirmation.lower() != "y":
+                                    continue
                             console.print("[dim]Goodbye![/dim]")
                             state["running"] = False
                             break
@@ -879,7 +899,7 @@ def cmd_run(
     thread_id = thread_id or generate_thread_id()
 
     width = console.size.width
-    sep = Text("\u2500" * width, style="dim")
+    sep = Text("─" * width, style="dim")
     console.print(sep)
     console.print(Text(f"> {prompt}"))
     console.print(sep)
