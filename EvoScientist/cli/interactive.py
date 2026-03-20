@@ -58,6 +58,67 @@ _channel_logger = logging.getLogger(__name__)
 
 
 # =============================================================================
+# Task list display helper
+# =============================================================================
+
+
+def get_task_list_display() -> str:
+    """Generate Rich-formatted task list display from StreamState.
+
+    Returns a formatted string showing current todo items with status icons.
+    """
+    from ..stream.state import _build_todo_stats
+
+    # Get the current stream state from the global state
+    # This function is called within cmd_interactive where state is available
+    # For now, return a placeholder that will be filled by the caller
+    return "[dim]Task list display requires active session state[/dim]"
+
+
+def get_task_list_display_for_state(state: dict) -> Text:
+    """Generate Rich-formatted task list display from session state.
+
+    Args:
+        state: Session state dict containing 'stream_state' key
+
+    Returns:
+        Rich Text object with formatted task list
+    """
+    from ..stream.state import _build_todo_stats
+
+    stream_state = state.get("stream_state")
+    if stream_state is None:
+        return Text("No active session", style="dim")
+
+    todo_items = getattr(stream_state, "todo_items", [])
+
+    if not todo_items:
+        return Text("No tasks", style="dim")
+
+    lines = Text()
+    for i, item in enumerate(todo_items):
+        if i > 0:
+            lines.append("\n")
+        status = str(item.get("status", "todo")).lower()
+        content = str(item.get("content", item.get("task", item.get("title", ""))))
+
+        if status in ("done", "completed", "complete"):
+            symbol = "\u2713"
+            style = "green dim"
+        elif status in ("active", "in_progress", "in-progress", "working"):
+            symbol = "\u23f3"
+            style = "yellow"
+        else:
+            symbol = "\u25a1"
+            style = "dim"
+
+        lines.append(f"{symbol} ", style=style)
+        lines.append(content, style=style)
+
+    return lines
+
+
+# =============================================================================
 # Banner
 # =============================================================================
 
@@ -114,6 +175,7 @@ def print_banner(
 # =============================================================================
 
 _SLASH_COMMANDS = [
+    ("/tasks", "Show current tasks"),
     ("/current", "Show current session info"),
     ("/threads", "List recent sessions"),
     ("/resume", "Resume a previous session (prefix match)"),
@@ -126,6 +188,7 @@ _SLASH_COMMANDS = [
     ("/mcp", "Manage MCP servers"),
     ("/channel", "Configure messaging channels"),
     ("/compact", "Compact conversation to free context"),
+    ("/show-subtasks", "Show active sub-tasks"),
     ("/exit", "Quit EvoScientist"),
 ]
 
@@ -492,9 +555,6 @@ def cmd_interactive(
                 config=config,
             )
 
-            # Create StreamState instance for TUI
-            stream_state = StreamState()
-
             # Print banner
             if state["resumed"]:
                 print_banner(
@@ -698,7 +758,7 @@ def cmd_interactive(
                         if user_input.lower() in ("/exit", "/quit", "/q"):
                             if state["stream_state"].active_subagent_count > 0:
                                 console.print(
-                                    f"[yellow]Warning: {state['stream_state'].active_subagent_count} sub-agents are still running. Their state will not be preserved.[/yellow]"
+                                    f"[yellow]Warning: {state['stream_state'].active_subagent_count} active sub-agents will be stopped. Their state will not be preserved.[/yellow]"
                                 )
                                 console.print(
                                     "[yellow]Exiting now will stop them and may require them to restart on next launch.[/yellow]"
@@ -707,6 +767,7 @@ def cmd_interactive(
                                     HTML("<ansired><b>Quit anyway? (y/N)</b></ansired> ")
                                 )
                                 if confirmation.lower() != "y":
+                                    console.print("[dim]Exit cancelled.[/dim]")
                                     continue
                             console.print("[dim]Goodbye![/dim]")
                             state["running"] = False
@@ -824,9 +885,27 @@ def cmd_interactive(
                             console.print(render_compact_result(result))
                             continue
 
-                        # Stream agent response with metadata for persistence
-                        console.print()
-                        meta = build_metadata(state["workspace_dir"], model)
+                        if user_input.lower() == "/show-subtasks":
+                            active_subs = state["stream_state"].subagents
+                            pending_subs = [sa for sa in active_subs if sa.is_active]
+                            if not pending_subs:
+                                console.print("[dim]No sub-agents are currently active.[/dim]")
+                            else:
+                                console.print("[yellow]Active sub-agents:[/yellow]")
+                                for sa in pending_subs:
+                                    console.print(f"  - {sa.name} ({sa.description or 'No description'})")
+                                console.print("\n[dim]Directly restarting specific sub-tasks is not yet supported. Consider restarting the session or the agent if a sub-task appears stuck.[/dim]")
+                            console.print()
+                            _print_separator()
+                            continue # Skip running the agent for this input
+
+                        if user_input.lower() == "/tasks":
+                            # Fetch and display tasks from current session state
+                            task_display = get_task_list_display_for_state(state)
+                            console.print(task_display)
+                            _print_separator()
+                            continue  # Skip running the agent for this input
+
                         run_streaming(
                             ui_backend=state["ui_backend"],
                             agent=state["agent"],

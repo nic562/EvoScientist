@@ -296,6 +296,7 @@ def run_textual_interactive(
             self._started_channel_types: list[str] = []
             self._busy = False
             self._run_task: Any = None  # asyncio.Task for current _run_turn
+            self._state: StreamState | None = None  # Current stream state for status bar
             self._queued_messages: list[
                 str
             ] = []  # queued messages to send after current turn
@@ -633,6 +634,7 @@ def run_textual_interactive(
 
             # 2. Event-driven widget rendering
             state = StreamState()
+            self._state = state  # Store reference for status bar updates
             loading_removed = False
             thinking_w: ThinkingWidget | None = None
             summarization_w: SummarizationWidget | None = None
@@ -772,6 +774,7 @@ def run_textual_interactive(
                         metadata=metadata,
                     ):
                         event_type = state.handle_event(event)
+                        self._render_status()  # Update status bar with latest state
 
                         # -- Channel callbacks (thinking, todo, media) --
                         if (
@@ -1809,11 +1812,25 @@ def run_textual_interactive(
                 left = "/help for commands"
                 left_style = "#f59e0b"
 
+            # Build right side with pending task count if available
+            right_parts: list[tuple[str, str]] = []
+            if self._state and self._state.todo_items:
+                # Count pending/active tasks
+                pending_count = 0
+                for item in self._state.todo_items:
+                    item_status = str(item.get("status", "todo")).lower()
+                    if item_status not in ("done", "completed", "complete"):
+                        pending_count += 1
+                if pending_count > 0:
+                    right_parts.append((f"{pending_count} pending", "#f59e0b"))
+
+            right_parts.append(("  ", ""))
+            right_parts.append(("EvoScientist", "dim"))
+
             status.update(
                 Text.assemble(
                     (left, left_style),
-                    ("  ", ""),
-                    ("EvoScientist", "dim"),
+                    *right_parts,
                 )
             )
 
